@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vraie Taille — Comparateur de superficie des pays</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+<style>
+  :root {
+    --bg: #0d1220;
+    --panel: #161d31;
+    --panel2: #1d2640;
+    --border: #2a3553;
+    --text: #e8ecf6;
+    --muted: #8b96b3;
+    --accent: #5b8cff;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+  }
+  header {
+    padding: 28px 32px 18px;
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 {
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  header h1 span { color: var(--accent); }
+  header p {
+    color: var(--muted);
+    margin-top: 6px;
+    font-size: 0.9rem;
+    max-width: 720px;
+    line-height: 1.5;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 320px 1fr;
+    gap: 0;
+    min-height: calc(100vh - 110px);
+  }
+  aside {
+    border-right: 1px solid var(--border);
+    padding: 22px;
+    background: var(--panel);
+  }
+  .search-wrap { position: relative; }
+  #search {
+    width: 100%;
+    padding: 11px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--panel2);
+    color: var(--text);
+    font-size: 0.95rem;
+    outline: none;
+  }
+  #search:focus { border-color: var(--accent); }
+  #suggestions {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0; right: 0;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    max-height: 260px;
+    overflow-y: auto;
+    z-index: 20;
+    display: none;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+  }
+  #suggestions div {
+    padding: 9px 14px;
+    cursor: pointer;
+    font-size: 0.9rem;
+  }
+  #suggestions div:hover, #suggestions div.active { background: rgba(91,140,255,0.18); }
+  .chips { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .chip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 12px;
+    font-size: 0.9rem;
+  }
+  .chip .dot { width: 14px; height: 14px; border-radius: 4px; flex-shrink: 0; }
+  .chip .name { flex: 1; }
+  .chip .area { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
+  .chip button {
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 1rem;
+    padding: 2px 4px;
+  }
+  .chip button:hover { color: #ff6b6b; }
+  .controls { margin-top: 22px; display: flex; flex-direction: column; gap: 14px; }
+  .seg {
+    display: flex;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .seg button {
+    flex: 1;
+    padding: 9px 0;
+    background: none;
+    border: none;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+  .seg button.on { background: var(--accent); color: #fff; }
+  label.check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.85rem;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  label.check input { accent-color: var(--accent); }
+  .stats { margin-top: 24px; }
+  .stats h3 {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin-bottom: 10px;
+  }
+  .stat-row {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 6px 0;
+    border-bottom: 1px solid rgba(42,53,83,0.5);
+    font-size: 0.85rem;
+  }
+  .stat-row .dot { width: 10px; height: 10px; border-radius: 3px; align-self: center; flex-shrink: 0; }
+  .stat-row .n { flex: 1; }
+  .stat-row .v { font-variant-numeric: tabular-nums; }
+  .stat-row .r { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; min-width: 52px; text-align: right; }
+  main { position: relative; background: var(--bg); }
+  #viz { width: 100%; height: 100%; display: block; }
+  #viz path { stroke-width: 1.2; }
+  #viz .country-label {
+    fill: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    text-anchor: middle;
+  }
+  #viz .country-sub {
+    fill: var(--muted);
+    font-size: 11px;
+    text-anchor: middle;
+  }
+  .hint {
+    position: absolute;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: var(--muted);
+    font-size: 0.78rem;
+    background: rgba(22,29,49,0.85);
+    padding: 6px 14px;
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    pointer-events: none;
+  }
+  .scalebar {
+    position: absolute;
+    top: 16px;
+    right: 20px;
+    color: var(--muted);
+    font-size: 0.75rem;
+    text-align: center;
+  }
+  .scalebar .bar {
+    height: 4px;
+    background: var(--muted);
+    border-radius: 2px;
+    margin-bottom: 4px;
+  }
+  #loading {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    font-size: 0.95rem;
+  }
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    aside { border-right: none; border-bottom: 1px solid var(--border); }
+    main { min-height: 60vh; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Vraie <span>Taille</span> 🌍</h1>
+  <p>Les cartes classiques (projection de Mercator) déforment énormément les surfaces : le Groenland y paraît aussi grand que l'Afrique alors qu'il est 14 fois plus petit. Ici, chaque pays est dessiné avec une <strong>projection à aires égales</strong>, à la même échelle — vous comparez donc les vraies superficies.</p>
+</header>
+
+<div class="layout">
+  <aside>
+    <div class="search-wrap">
+      <input id="search" type="text" placeholder="Ajouter un pays… (ex. France)" autocomplete="off">
+      <div id="suggestions"></div>
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="controls">
+      <div class="seg">
+        <button id="modeOverlay" class="on">Superposer</button>
+        <button id="modeSide">Côte à côte</button>
+      </div>
+      <label class="check">
+        <input type="checkbox" id="mainlandOnly" checked>
+        Territoire principal uniquement (ignore les îles et territoires d'outre-mer éloignés)
+      </label>
+    </div>
+    <div class="stats" id="stats"></div>
+  </aside>
+  <main>
+    <svg id="viz"></svg>
+    <div class="scalebar" id="scalebar" style="display:none">
+      <div class="bar" id="scalebarBar"></div>
+      <span id="scalebarLabel"></span>
+    </div>
+    <div class="hint" id="hint" style="display:none">Glissez les pays pour les déplacer</div>
+    <div id="loading">Chargement des données géographiques…</div>
+  </main>
+</div>
+
+<script>
+const EARTH_R = 6371; // km
+const COLORS = ["#5b8cff", "#ff8c42", "#3ddc97", "#e85d75", "#c77dff", "#ffd166", "#4cc9f0", "#f4978e"];
+
+// Traductions FR des noms Natural Earth (fallback : nom anglais)
+const FR = {
+  "France":"France","Germany":"Allemagne","Spain":"Espagne","Italy":"Italie","Portugal":"Portugal",
+  "United Kingdom":"Royaume-Uni","Ireland":"Irlande","Belgium":"Belgique","Netherlands":"Pays-Bas",
+  "Switzerland":"Suisse","Austria":"Autriche","Poland":"Pologne","Czechia":"Tchéquie","Slovakia":"Slovaquie",
+  "Hungary":"Hongrie","Romania":"Roumanie","Bulgaria":"Bulgarie","Greece":"Grèce","Sweden":"Suède",
+  "Norway":"Norvège","Finland":"Finlande","Denmark":"Danemark","Iceland":"Islande","Estonia":"Estonie",
+  "Latvia":"Lettonie","Lithuania":"Lituanie","Belarus":"Biélorussie","Ukraine":"Ukraine","Russia":"Russie",
+  "Moldova":"Moldavie","Serbia":"Serbie","Croatia":"Croatie","Slovenia":"Slovénie","Albania":"Albanie",
+  "North Macedonia":"Macédoine du Nord","Macedonia":"Macédoine du Nord","Bosnia and Herz.":"Bosnie-Herzégovine",
+  "Montenegro":"Monténégro","Kosovo":"Kosovo","Luxembourg":"Luxembourg","Cyprus":"Chypre","Malta":"Malte",
+  "Turkey":"Turquie","Georgia":"Géorgie","Armenia":"Arménie","Azerbaijan":"Azerbaïdjan",
+  "United States of America":"États-Unis","Canada":"Canada","Mexico":"Mexique","Greenland":"Groenland",
+  "Guatemala":"Guatemala","Belize":"Belize","Honduras":"Honduras","El Salvador":"Salvador",
+  "Nicaragua":"Nicaragua","Costa Rica":"Costa Rica","Panama":"Panama","Cuba":"Cuba","Haiti":"Haïti",
+  "Dominican Rep.":"République dominicaine","Jamaica":"Jamaïque","Bahamas":"Bahamas","Trinidad and Tobago":"Trinité-et-Tobago",
+  "Puerto Rico":"Porto Rico","Brazil":"Brésil","Argentina":"Argentine","Chile":"Chili","Peru":"Pérou",
+  "Colombia":"Colombie","Venezuela":"Venezuela","Ecuador":"Équateur","Bolivia":"Bolivie","Paraguay":"Paraguay",
+  "Uruguay":"Uruguay","Guyana":"Guyana","Suriname":"Suriname","Falkland Is.":"Îles Malouines",
+  "Algeria":"Algérie","Morocco":"Maroc","Tunisia":"Tunisie","Libya":"Libye","Egypt":"Égypte",
+  "Mauritania":"Mauritanie","Mali":"Mali","Niger":"Niger","Chad":"Tchad","Sudan":"Soudan",
+  "S. Sudan":"Soudan du Sud","Ethiopia":"Éthiopie","Eritrea":"Érythrée","Djibouti":"Djibouti",
+  "Somalia":"Somalie","Somaliland":"Somaliland","Kenya":"Kenya","Uganda":"Ouganda","Tanzania":"Tanzanie",
+  "Rwanda":"Rwanda","Burundi":"Burundi","Dem. Rep. Congo":"RD Congo","Congo":"Congo",
+  "Central African Rep.":"Centrafrique","Cameroon":"Cameroun","Nigeria":"Nigeria","Benin":"Bénin",
+  "Togo":"Togo","Ghana":"Ghana","Côte d'Ivoire":"Côte d'Ivoire","Liberia":"Liberia",
+  "Sierra Leone":"Sierra Leone","Guinea":"Guinée","Guinea-Bissau":"Guinée-Bissau","Senegal":"Sénégal",
+  "Gambia":"Gambie","Burkina Faso":"Burkina Faso","Gabon":"Gabon","Eq. Guinea":"Guinée équatoriale",
+  "Angola":"Angola","Zambia":"Zambie","Zimbabwe":"Zimbabwe","Malawi":"Malawi","Mozambique":"Mozambique",
+  "Botswana":"Botswana","Namibia":"Namibie","South Africa":"Afrique du Sud","Lesotho":"Lesotho",
+  "eSwatini":"Eswatini","Madagascar":"Madagascar","W. Sahara":"Sahara occidental",
+  "Saudi Arabia":"Arabie saoudite","Yemen":"Yémen","Oman":"Oman","United Arab Emirates":"Émirats arabes unis",
+  "Qatar":"Qatar","Kuwait":"Koweït","Bahrain":"Bahreïn","Iraq":"Irak","Iran":"Iran","Syria":"Syrie",
+  "Lebanon":"Liban","Israel":"Israël","Palestine":"Palestine","Jordan":"Jordanie",
+  "Kazakhstan":"Kazakhstan","Uzbekistan":"Ouzbékistan","Turkmenistan":"Turkménistan",
+  "Kyrgyzstan":"Kirghizistan","Tajikistan":"Tadjikistan","Afghanistan":"Afghanistan","Pakistan":"Pakistan",
+  "India":"Inde","Nepal":"Népal","Bhutan":"Bhoutan","Bangladesh":"Bangladesh","Sri Lanka":"Sri Lanka",
+  "Myanmar":"Birmanie (Myanmar)","Thailand":"Thaïlande","Laos":"Laos","Cambodia":"Cambodge",
+  "Vietnam":"Viêt Nam","Malaysia":"Malaisie","Singapore":"Singapour","Indonesia":"Indonésie",
+  "Brunei":"Brunei","Philippines":"Philippines","Timor-Leste":"Timor oriental","China":"Chine",
+  "Mongolia":"Mongolie","North Korea":"Corée du Nord","South Korea":"Corée du Sud","Japan":"Japon",
+  "Taiwan":"Taïwan","Australia":"Australie","New Zealand":"Nouvelle-Zélande",
+  "Papua New Guinea":"Papouasie-Nouvelle-Guinée","Solomon Is.":"Îles Salomon","Fiji":"Fidji",
+  "Vanuatu":"Vanuatu","New Caledonia":"Nouvelle-Calédonie","Antarctica":"Antarctique"
+};
+
+let countries = [];          // [{id, nameFr, feature}]
+let selected = [];           // [{id, nameFr, feature, color, offset:{x,y}}]
+let mode = "overlay";        // overlay | side
+let mainlandOnly = true;
+
+const svg = d3.select("#viz");
+const searchInput = document.getElementById("search");
+const sugBox = document.getElementById("suggestions");
+
+const norm = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const fmtArea = a => new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 }).format(a) + " km²";
+
+// Surface réelle (sphère) en km²
+function areaKm2(feature) {
+  return d3.geoArea(feature) * EARTH_R * EARTH_R;
+}
+
+// Ne garder que le plus grand polygone (territoire principal)
+function mainland(feature) {
+  if (feature.geometry.type !== "MultiPolygon") return feature;
+  let best = null, bestArea = -1;
+  for (const poly of feature.geometry.coordinates) {
+    const f = { type: "Feature", geometry: { type: "Polygon", coordinates: poly } };
+    const a = d3.geoArea(f);
+    if (a > bestArea) { bestArea = a; best = f; }
+  }
+  return best;
+}
+
+function effectiveFeature(c) {
+  return mainlandOnly ? mainland(c.feature) : c.feature;
+}
+
+// Projection équivalente centrée sur le pays → aucune distorsion de surface
+function makeProjection(feature, scale) {
+  const [lon, lat] = d3.geoCentroid(feature);
+  return d3.geoAzimuthalEqualArea()
+    .rotate([-lon, -lat])
+    .translate([0, 0])
+    .scale(scale);
+}
+
+function shapeBounds(feature, scale) {
+  const path = d3.geoPath(makeProjection(feature, scale));
+  return path.bounds(feature);
+}
+
+// --- Chargement des données ---
+d3.json("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json").then(world => {
+  const feats = topojson.feature(world, world.objects.countries).features;
+  countries = feats
+    .filter(f => f.properties.name && f.properties.name !== "Antarctica")
+    .map(f => ({
+      id: f.id || f.properties.name,
+      nameFr: FR[f.properties.name] || f.properties.name,
+      feature: f
+    }))
+    .sort((a, b) => a.nameFr.localeCompare(b.nameFr, "fr"));
+  document.getElementById("loading").style.display = "none";
+  // Démo par défaut : le grand classique Mercator
+  addCountry(countries.find(c => c.nameFr === "France"));
+  addCountry(countries.find(c => c.nameFr === "Groenland"));
+}).catch(() => {
+  document.getElementById("loading").textContent =
+    "Impossible de charger les données (connexion internet requise).";
+});
+
+// --- Recherche ---
+searchInput.addEventListener("input", () => {
+  const q = norm(searchInput.value.trim());
+  if (!q) { sugBox.style.display = "none"; return; }
+  const matches = countries
+    .filter(c => norm(c.nameFr).includes(q) && !selected.some(s => s.id === c.id))
+    .slice(0, 12);
+  sugBox.innerHTML = "";
+  matches.forEach(c => {
+    const div = document.createElement("div");
+    div.textContent = c.nameFr;
+    div.addEventListener("mousedown", e => { e.preventDefault(); addCountry(c); });
+    sugBox.appendChild(div);
+  });
+  sugBox.style.display = matches.length ? "block" : "none";
+});
+searchInput.addEventListener("keydown", e => {
+  if (e.key === "Enter") {
+    const first = sugBox.querySelector("div");
+    if (first) {
+      const c = countries.find(x => x.nameFr === first.textContent);
+      if (c) addCountry(c);
+    }
+  }
+  if (e.key === "Escape") sugBox.style.display = "none";
+});
+searchInput.addEventListener("blur", () => setTimeout(() => sugBox.style.display = "none", 150));
+
+function addCountry(c) {
+  if (!c || selected.some(s => s.id === c.id)) return;
+  if (selected.length >= COLORS.length) return;
+  const used = selected.map(s => s.color);
+  const color = COLORS.find(col => !used.includes(col));
+  selected.push({ ...c, color, offset: { x: 0, y: 0 } });
+  searchInput.value = "";
+  sugBox.style.display = "none";
+  renderAll();
+}
+
+function removeCountry(id) {
+  selected = selected.filter(s => s.id !== id);
+  renderAll();
+}
+
+// --- Contrôles ---
+document.getElementById("modeOverlay").addEventListener("click", () => setMode("overlay"));
+document.getElementById("modeSide").addEventListener("click", () => setMode("side"));
+function setMode(m) {
+  mode = m;
+  document.getElementById("modeOverlay").classList.toggle("on", m === "overlay");
+  document.getElementById("modeSide").classList.toggle("on", m === "side");
+  selected.forEach(s => s.offset = { x: 0, y: 0 });
+  renderAll();
+}
+document.getElementById("mainlandOnly").addEventListener("change", e => {
+  mainlandOnly = e.target.checked;
+  renderAll();
+});
+window.addEventListener("resize", () => renderAll());
+
+// --- Rendu ---
+function renderAll() {
+  renderChips();
+  renderStats();
+  renderViz();
+}
+
+function renderChips() {
+  const box = document.getElementById("chips");
+  box.innerHTML = "";
+  selected.forEach(s => {
+    const chip = document.createElement("div");
+    chip.className = "chip";
+    chip.innerHTML = `<span class="dot" style="background:${s.color}"></span>
+      <span class="name">${s.nameFr}</span>
+      <span class="area">${fmtArea(areaKm2(effectiveFeature(s)))}</span>`;
+    const btn = document.createElement("button");
+    btn.textContent = "✕";
+    btn.title = "Retirer";
+    btn.addEventListener("click", () => removeCountry(s.id));
+    chip.appendChild(btn);
+    box.appendChild(chip);
+  });
+}
+
+function renderStats() {
+  const box = document.getElementById("stats");
+  if (selected.length < 2) { box.innerHTML = ""; return; }
+  const rows = selected
+    .map(s => ({ s, a: areaKm2(effectiveFeature(s)) }))
+    .sort((x, y) => y.a - x.a);
+  const min = rows[rows.length - 1].a;
+  box.innerHTML = "<h3>Comparaison</h3>" + rows.map(({ s, a }) => `
+    <div class="stat-row">
+      <span class="dot" style="background:${s.color}"></span>
+      <span class="n">${s.nameFr}</span>
+      <span class="v">${fmtArea(a)}</span>
+      <span class="r">×${(a / min).toLocaleString("fr-FR", { maximumFractionDigits: 1 })}</span>
+    </div>`).join("");
+}
+
+function renderViz() {
+  svg.selectAll("*").remove();
+  const main = document.querySelector("main");
+  const W = main.clientWidth, H = main.clientHeight;
+  svg.attr("viewBox", `0 0 ${W} ${H}`);
+  document.getElementById("hint").style.display =
+    (mode === "overlay" && selected.length > 1) ? "block" : "none";
+  document.getElementById("scalebar").style.display = selected.length ? "block" : "none";
+  if (!selected.length) return;
+
+  const items = selected.map(s => ({ ...s, eff: effectiveFeature(s) }));
+
+  // Échelle commune : le plus grand pays doit tenir dans la zone disponible
+  const REF = 100;
+  const dims = items.map(it => {
+    const b = shapeBounds(it.eff, REF);
+    return { w: b[1][0] - b[0][0], h: b[1][1] - b[0][1] };
+  });
+  let scale;
+  const pad = 60;
+  if (mode === "overlay") {
+    const maxW = d3.max(dims, d => d.w), maxH = d3.max(dims, d => d.h);
+    scale = REF * Math.min((W - pad * 2) / maxW, (H - pad * 2) / maxH);
+  } else {
+    const gap = 30;
+    const totalW = d3.sum(dims, d => d.w), maxH = d3.max(dims, d => d.h);
+    scale = REF * Math.min(
+      (W - pad * 2 - gap * (items.length - 1)) / totalW,
+      (H - pad * 2 - 50) / maxH
+    );
+  }
+
+  // Barre d'échelle : 1 rad ≈ R km ↔ `scale` px
+  const kmPerPx = EARTH_R / scale;
+  const targetKm = kmPerPx * 120;
+  const niceKm = Math.pow(10, Math.floor(Math.log10(targetKm))) *
+    ([1, 2, 5, 10].find(m => Math.pow(10, Math.floor(Math.log10(targetKm))) * m >= targetKm) || 10);
+  document.getElementById("scalebarBar").style.width = (niceKm / kmPerPx) + "px";
+  document.getElementById("scalebarLabel").textContent =
+    new Intl.NumberFormat("fr-FR").format(niceKm) + " km";
+
+  if (mode === "overlay") {
+    // Du plus grand au plus petit pour que les petits restent visibles
+    const ordered = [...items].sort((a, b) => areaKm2(b.eff) - areaKm2(a.eff));
+    ordered.forEach(it => {
+      const path = d3.geoPath(makeProjection(it.eff, scale));
+      const b = path.bounds(it.eff);
+      const cx = (b[0][0] + b[1][0]) / 2, cy = (b[0][1] + b[1][1]) / 2;
+      const sel = selected.find(s => s.id === it.id);
+      const g = svg.append("g")
+        .attr("transform", `translate(${W / 2 - cx + sel.offset.x},${H / 2 - cy + sel.offset.y})`)
+        .style("cursor", "grab");
+      g.append("path")
+        .attr("d", path(it.eff))
+        .attr("fill", it.color)
+        .attr("fill-opacity", 0.45)
+        .attr("stroke", it.color);
+      g.call(d3.drag()
+        .on("drag", function (e) {
+          sel.offset.x += e.dx;
+          sel.offset.y += e.dy;
+          const t = this.getAttribute("transform").match(/translate\(([-\d.]+),([-\d.]+)\)/);
+          this.setAttribute("transform", `translate(${+t[1] + e.dx},${+t[2] + e.dy})`);
+        }));
+    });
+  } else {
+    const gap = 30;
+    const scaled = items.map(it => {
+      const path = d3.geoPath(makeProjection(it.eff, scale));
+      const b = path.bounds(it.eff);
+      return { it, path, b, w: b[1][0] - b[0][0], h: b[1][1] - b[0][1] };
+    });
+    const totalW = d3.sum(scaled, d => d.w) + gap * (scaled.length - 1);
+    let x = (W - totalW) / 2;
+    const baseline = H / 2;
+    scaled.forEach(({ it, path, b, w, h }) => {
+      const g = svg.append("g")
+        .attr("transform", `translate(${x - b[0][0]},${baseline - (b[0][1] + h / 2)})`);
+      g.append("path")
+        .attr("d", path(it.eff))
+        .attr("fill", it.color)
+        .attr("fill-opacity", 0.5)
+        .attr("stroke", it.color);
+      const lx = x + w / 2;
+      svg.append("text").attr("class", "country-label")
+        .attr("x", lx).attr("y", baseline + h / 2 + 24).text(it.nameFr);
+      svg.append("text").attr("class", "country-sub")
+        .attr("x", lx).attr("y", baseline + h / 2 + 42)
+        .text(fmtArea(areaKm2(it.eff)));
+      x += w + gap;
+    });
+  }
+}
+</script>
+</body>
+</html>
